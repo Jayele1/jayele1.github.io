@@ -1,9 +1,7 @@
 /* Perceiving Light: the Perceiving zoom grid, plus a person segmentation
-   model so each tile can relight the person and recolor the room behind
+   model so each tile can recolor the room behind
    them. Everything runs on the visitor's device; the only network requests
    are for the MediaPipe library and its two small model files. */
-
-import { SCENES } from './perceiving-light-scenes.js';
 
 const MEDIAPIPE_VERSION = '1.4.0';
 const MEDIAPIPE_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
@@ -54,8 +52,8 @@ const FACE_FADE_MS = 400;
 const FACE_EASE = 0.35;
 
 // Each new tile pushes the backdrop hue a little further around the wheel
-// from the exact complement, so tiles stay distinct even when two lights
-// leave the person a similar color.
+// from the exact complement, so tiles stay distinct even when two tiles
+// show the person in a similar color.
 const BACKDROP_HUE_OFFSETS = [0, 38, -38, 76];
 
 // Small shared canvases: one to read a tile's average person color from,
@@ -92,7 +90,6 @@ let faceSeenAt = -Infinity;
 let currentFacingMode = 'user';
 let currentStream = null;
 let panes = [];
-const sceneForIndex = [0, 1, 2, 3];
 let statusTimer = null;
 let stageShown = false;
 
@@ -259,14 +256,13 @@ async function loadSegmenter() {
   } catch (err) {
     segmenterState = 'failed';
     console.warn('Perceiving Light: segmentation unavailable', err);
-    showStatus("The model couldn't load, so the room stays as it is. The lights still work.", 6000);
+    showStatus("The model that finds you couldn't load, so the room can't change color. Reload the page to try again.");
   }
 }
 
 /* The face detector is a second, tiny model loaded after the first one is
    running. It never decides what's background; it only marks where the
-   face is, so the face is always kept out of the room's recolor and the
-   lights can aim at it. */
+   face is, so the face is always kept out of the room's recolor. */
 async function loadFaceDetector(lib, fileset) {
   const options = (delegate) => ({
     baseOptions: { modelAssetPath: FACE_MODEL, delegate },
@@ -446,19 +442,7 @@ function runSegmentation(now) {
 function failSegmentation() {
   segmenterState = 'failed';
   maskReady = false;
-  showStatus("The model stopped, so the room stays as it is. The lights still work.", 6000);
-}
-
-/* Where the lights aim, in the camera frame's own pixels: the face when
-   one has been found, otherwise a likely spot for a face in a selfie. */
-function currentLight() {
-  const vw = videoEl.videoWidth;
-  const vh = videoEl.videoHeight;
-  if (face && segCanvas.width) {
-    const s = vw / segCanvas.width;
-    return { W: vw, H: vh, cx: face.cx * s, cy: face.cy * s, r: Math.max(face.w, face.h) * 0.62 * s };
-  }
-  return { W: vw, H: vh, cx: vw / 2, cy: vh * 0.42, r: Math.min(vw, vh) * 0.22 };
+  showStatus("The model that finds you stopped, so the room can't change color. Reload the page to try again.");
 }
 
 /* ---- Camera ------------------------------------------------------------ */
@@ -517,14 +501,12 @@ function createPane(zoom, center) {
   canvas.className = 'perceiving-pane-canvas';
   paneEl.appendChild(canvas);
 
-  // The person layer is drawn and graded here, then cut out by the mask
-  // before being laid over the recolored room on the visible canvas.
+  // The person layer is drawn here, exactly as the camera sees it, then cut
+  // out by the mask and laid over the recolored room on the visible canvas.
   const personCanvas = document.createElement('canvas');
 
-  const caption = document.createElement('button');
-  caption.type = 'button';
+  const caption = document.createElement('div');
   caption.className = 'light-caption';
-  caption.setAttribute('aria-label', 'Change this tile\u2019s light');
   const swatch = document.createElement('span');
   swatch.className = 'light-caption-swatch';
   const text = document.createElement('span');
@@ -555,12 +537,6 @@ function createPane(zoom, center) {
     backdropTarget: null
   };
 
-  caption.addEventListener('click', (e) => {
-    e.stopPropagation();
-    sceneForIndex[index] = (sceneForIndex[index] + 1) % SCENES.length;
-    pane.backdropTarget = null;
-    updatePaneLabel(pane);
-  });
 
   if (index > 0) {
     const closeBtn = document.createElement('button');
@@ -612,15 +588,14 @@ function resizePaneCanvas(pane) {
   pane.personCanvas.height = h;
 }
 
-function sceneOf(pane) {
-  return SCENES[sceneForIndex[pane.index] % SCENES.length];
-}
-
 function updatePaneLabel(pane) {
-  const scene = sceneOf(pane);
   const zoomText = pane.index === 0 ? 'LIVE' : `×${pane.zoom.toFixed(1)}`;
-  pane.name.textContent = scene.name;
-  pane.meta.textContent = `${scene.meta} · ${zoomText}${pane.backdrop ? ' · ' + toHex(pane.backdrop) : ''}`;
+  if (segmenterState === 'failed') {
+    pane.name.textContent = 'Room color off';
+  } else {
+    pane.name.textContent = maskReady && pane.backdrop ? toHex(pane.backdrop) : 'Finding you…';
+  }
+  pane.meta.textContent = zoomText;
 }
 
 function localPointFromEvent(pane, e) {
@@ -723,19 +698,7 @@ function drawSource(ctx, source, rect, sw, sh, cw, ch, mirrored) {
   ctx.restore();
 }
 
-/* Maps the camera frame's pixels onto this tile's canvas, so a light can
-   be drawn once in frame space and each tile shows its own piece of it. */
-function setFrameTransform(ctx, rect, cw, ch, mirrored) {
-  const a = cw / rect.srcW;
-  const d = ch / rect.srcH;
-  if (mirrored) {
-    ctx.setTransform(-a, 0, 0, d, cw + rect.sx * a, -rect.sy * d);
-  } else {
-    ctx.setTransform(a, 0, 0, d, -rect.sx * a, -rect.sy * d);
-  }
-}
-
-function drawPaneFrame(pane, light) {
+function drawPaneFrame(pane) {
   const cw = pane.canvas.width;
   const ch = pane.canvas.height;
   if (!cw || !ch) return;
@@ -744,24 +707,19 @@ function drawPaneFrame(pane, light) {
   if (!rect) return;
 
   const mirrored = stageEl.classList.contains('perceiving-mirrored');
-  const scene = sceneOf(pane);
 
-  // 1. The person layer: the crop, graded by this tile's light.
+  // 1. The person layer: the crop, untouched.
   const pctx = pane.personCtx;
   pctx.globalCompositeOperation = 'source-over';
   pctx.imageSmoothingEnabled = true;
   pctx.imageSmoothingQuality = 'high';
   drawSource(pctx, videoEl, rect, 1, 1, cw, ch, mirrored);
-  setFrameTransform(pctx, rect, cw, ch, mirrored);
-  scene.grade(pctx, light);
-  pctx.setTransform(1, 0, 0, 1, 0, 0);
-  pctx.globalCompositeOperation = 'source-over';
 
   const ctx = pane.ctx;
   ctx.globalCompositeOperation = 'source-over';
 
   if (!maskReady) {
-    // No mask yet (or no model): show the relit frame as a whole.
+    // No mask yet (or no model): show the camera as it is.
     ctx.drawImage(pane.personCanvas, 0, 0);
     return;
   }
@@ -822,7 +780,7 @@ function hslToRgb(h, s, l) {
 }
 
 /* The backdrop takes the hue opposite the person's average color under
-   this tile's light, and the opposite lightness: a light-skinned or
+   in this tile, and the opposite lightness: a light-skinned or
    brightly lit face gets a deep backdrop, a darker one gets a pale one. */
 function contrastingBackdrop(rgb, paneIndex) {
   const { h, s, l } = rgbToHsl(rgb[0], rgb[1], rgb[2]);
@@ -885,8 +843,7 @@ let colorFrameCounter = 0;
 function renderPanes(now) {
   if (videoEl.readyState >= 2 && videoEl.videoWidth) {
     runSegmentation(now);
-    const light = currentLight();
-    panes.forEach((pane) => drawPaneFrame(pane, light));
+    panes.forEach((pane) => drawPaneFrame(pane));
 
     // Reading pixels back from a canvas is slow, so the color target is
     // refreshed on a slower tick and eased toward every frame.

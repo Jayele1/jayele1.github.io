@@ -6,10 +6,9 @@
   max-width: 520px;
 }
 
-/* One chip per tile carries the light's name, the zoom level and the
-   backdrop color, so a 2x2 grid on a phone has a single small label per
-   cell instead of a caption and a swatch competing for the corners. It is a
-   button: tapping it cycles the tile's light without zooming. */
+/* One chip per tile carries the backdrop color and the zoom level, so a
+   2x2 grid on a phone has a single small label per cell instead of a
+   caption and a swatch competing for the corners. */
 .light-caption {
   position: absolute;
   bottom: 0.75rem;
@@ -26,16 +25,10 @@
   padding: 0.45rem 0.65rem 0.45rem 0.5rem;
   color: #e8e4dc;
   text-align: left;
-  cursor: pointer;
+  pointer-events: none;
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
   font: inherit;
-}
-
-.light-caption:hover,
-.light-caption:focus-visible {
-  border-color: rgba(94, 255, 192, 0.7);
-  outline: none;
 }
 
 .light-caption-swatch {
