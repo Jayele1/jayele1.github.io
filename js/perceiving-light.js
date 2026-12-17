@@ -1,12 +1,20 @@
 /* Perceiving Light: the Perceiving zoom grid, plus a person segmentation
    model so each tile can relight the person and recolor the room behind
    them. Everything runs on the visitor's device; the only network requests
-   are for the MediaPipe library and its model file. */
+   are for the MediaPipe library and its two small model files. */
+
+import { SCENES } from './perceiving-light-scenes.js';
 
 const MEDIAPIPE_VERSION = '1.4.0';
-const MEDIAPIPE_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/vision_bundle.mjs`;
-const MEDIAPIPE_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/wasm`;
+const MEDIAPIPE_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
+const MEDIAPIPE_URL = `${MEDIAPIPE_BASE}/vision_bundle.mjs`;
+const WASM_LOADER_URL = `${MEDIAPIPE_BASE}/wasm/vision_wasm_internal.js`;
+const WASM_BINARY_URL = `${MEDIAPIPE_BASE}/wasm/vision_wasm_internal.wasm`;
+// The runtime's size, for the loading percentage. The CDN may compress the
+// download, so the response's own length can't be trusted for this.
+const WASM_BINARY_BYTES = 14754812;
 const SEGMENTER_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
+const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/latest/blaze_face_short_range.tflite';
 
 const introEl = document.getElementById('perceiving-intro');
 const stageEl = document.getElementById('perceiving-stage');
@@ -26,96 +34,33 @@ const MAX_CANVAS_DPR = 2;
 const COLOR_UPDATE_EVERY_N_FRAMES = 10;
 const BACKDROP_EASE = 0.08;
 
-// The model's own input is 256px square, so segmenting a small copy of the
-// frame costs nothing in accuracy and keeps the per-frame mask work tiny.
-// Upscaling the small mask with smoothing also gives the cutout soft edges.
+// Both models read one small copy of the whole frame, never a zoomed crop,
+// so how far a tile is zoomed can't change whether you're found. Each tile
+// then reads its own piece of that one full-frame mask.
 const SEG_WIDTH = 256;
-const SEG_MIN_INTERVAL_MS = 30;
-const MASK_TEMPORAL_KEEP = 0.35;
+const SEG_MIN_INTERVAL_MS = 33;
+const FACE_EVERY_N_SEGMENTS = 2;
+
+// The mask is smoothed over time, rising fast and falling slowly: when you
+// move into a spot it follows at once, but a frame or two where the model
+// briefly loses you doesn't flash the room's color over you.
+const MASK_RISE = 0.65;
+const MASK_FALL = 0.2;
+
+// After the face detector loses your face, its protected oval is held this
+// long before fading, so a turn of the head doesn't uncover the face.
+const FACE_HOLD_MS = 900;
+const FACE_FADE_MS = 400;
+const FACE_EASE = 0.35;
 
 // Each new tile pushes the backdrop hue a little further around the wheel
 // from the exact complement, so tiles stay distinct even when two lights
 // leave the person a similar color.
 const BACKDROP_HUE_OFFSETS = [0, 38, -38, 76];
 
-/* Each light is a short list of blend fills applied to the person layer
-   only. Multiply sets the overall color of the light, soft-light shifts the
-   mood, screen gradients add a directional key light, and a thin normal
-   fill flattens contrast for soft, diffuse light. */
-const SCENES = [
-  {
-    name: 'As you are',
-    meta: 'no relight',
-    grade: () => {}
-  },
-  {
-    name: 'Golden hour',
-    meta: '3500K',
-    grade: (ctx, w, h) => {
-      fill(ctx, 'multiply', '#ffd9ad');
-      const key = ctx.createLinearGradient(w, h * 0.2, 0, h * 0.6);
-      key.addColorStop(0, 'rgba(255, 176, 84, 0.6)');
-      key.addColorStop(0.65, 'rgba(255, 140, 60, 0)');
-      fill(ctx, 'screen', key);
-      fill(ctx, 'soft-light', 'rgba(255, 150, 60, 0.4)');
-    }
-  },
-  {
-    name: 'Office fluorescent',
-    meta: '4100K',
-    grade: (ctx, w, h) => {
-      fill(ctx, 'multiply', '#e2eed8');
-      fill(ctx, 'soft-light', 'rgba(140, 205, 150, 0.4)');
-      const overhead = ctx.createLinearGradient(0, 0, 0, h * 0.7);
-      overhead.addColorStop(0, 'rgba(235, 255, 240, 0.28)');
-      overhead.addColorStop(1, 'rgba(235, 255, 240, 0)');
-      fill(ctx, 'screen', overhead);
-      fill(ctx, 'source-over', 'rgba(228, 238, 222, 0.1)');
-    }
-  },
-  {
-    name: 'Neon club',
-    meta: 'magenta + cyan',
-    grade: (ctx, w) => {
-      fill(ctx, 'multiply', '#a98fd0');
-      const split = ctx.createLinearGradient(0, 0, w, 0);
-      split.addColorStop(0, 'rgba(255, 40, 175, 0.75)');
-      split.addColorStop(0.5, 'rgba(120, 40, 220, 0)');
-      split.addColorStop(1, 'rgba(30, 225, 255, 0.7)');
-      fill(ctx, 'screen', split);
-      fill(ctx, 'soft-light', 'rgba(110, 30, 200, 0.35)');
-    }
-  },
-  {
-    name: 'Candlelight',
-    meta: '1900K',
-    grade: (ctx, w, h) => {
-      fill(ctx, 'multiply', '#ffb26a');
-      const falloff = ctx.createRadialGradient(w * 0.5, h * 1.05, 0, w * 0.5, h * 1.05, Math.max(w, h) * 1.05);
-      falloff.addColorStop(0, 'rgb(255, 255, 255)');
-      falloff.addColorStop(0.5, 'rgb(255, 214, 170)');
-      falloff.addColorStop(1, 'rgb(48, 20, 4)');
-      fill(ctx, 'multiply', falloff);
-      const flame = ctx.createRadialGradient(w * 0.5, h, 0, w * 0.5, h, Math.max(w, h) * 0.7);
-      flame.addColorStop(0, 'rgba(255, 150, 50, 0.4)');
-      flame.addColorStop(1, 'rgba(255, 150, 50, 0)');
-      fill(ctx, 'screen', flame);
-    }
-  },
-  {
-    name: 'Overcast',
-    meta: '6500K',
-    grade: (ctx) => {
-      fill(ctx, 'multiply', '#dde5ee');
-      fill(ctx, 'soft-light', 'rgba(118, 140, 168, 0.4)');
-      fill(ctx, 'source-over', 'rgba(220, 228, 238, 0.12)');
-    }
-  }
-];
-
 // Small shared canvases: one to read a tile's average person color from,
-// one holding the downscaled frame the model reads, and one holding the
-// latest person mask (alpha = how sure the model is that a pixel is you).
+// one holding the downscaled frame the models read, and one holding the
+// latest person mask (alpha = how sure we are that a pixel is you).
 const sampleCanvas = document.createElement('canvas');
 sampleCanvas.width = 12;
 sampleCanvas.height = 12;
@@ -130,24 +75,32 @@ let maskImage = null;
 let maskSmoothed = null;
 let maskReady = false;
 
+let visionPromise = null;
+let loadProgress = 0;
 let segmenter = null;
 let segmenterOnGpu = false;
 let createCpuSegmenter = null;
 let segmenterState = 'idle'; // idle | loading | ready | failed
+let faceDetector = null;
 let lastSegTime = 0;
-let lastSegVideoTime = -1;
+let segmentCount = 0;
+
+// The face, in the small frame's pixels, eased between detections.
+let face = null;
+let faceSeenAt = -Infinity;
 
 let currentFacingMode = 'user';
 let currentStream = null;
 let panes = [];
 const sceneForIndex = [0, 1, 2, 3];
 let statusTimer = null;
+let stageShown = false;
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
-function fill(ctx, mode, style) {
+function fillCanvas(ctx, mode, style) {
   ctx.globalCompositeOperation = mode;
   ctx.fillStyle = style;
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -160,6 +113,14 @@ function showStatus(message, hideAfterMs) {
   if (hideAfterMs) {
     statusTimer = setTimeout(() => statusEl.classList.add('hide'), hideAfterMs);
   }
+}
+
+function showLoadingStatus() {
+  if (!stageShown || segmenterState === 'ready' || segmenterState === 'failed') return;
+  const pct = Math.round(loadProgress * 100);
+  showStatus(pct > 0 && pct < 100
+    ? `Getting ready to find you · ${pct}%`
+    : 'Getting ready to find you…');
 }
 
 function showFallback(message) {
@@ -186,16 +147,66 @@ function describeCameraError(err) {
   return "Something went wrong starting the camera.";
 }
 
-/* ---- Segmentation ------------------------------------------------------ */
+/* ---- Loading ----------------------------------------------------------- */
+
+/* The 14 MB runtime is most of the wait, so it's fetched here with a
+   progress count, then handed to MediaPipe as a local blob instead of
+   being downloaded a second time. If streaming isn't possible, MediaPipe
+   just fetches the file itself. */
+async function fetchRuntime() {
+  try {
+    const response = await fetch(WASM_BINARY_URL);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.body || !response.body.getReader) {
+      const blob = await response.blob();
+      return URL.createObjectURL(new Blob([blob], { type: 'application/wasm' }));
+    }
+
+    const reader = response.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      loadProgress = Math.min(0.99, received / WASM_BINARY_BYTES);
+      showLoadingStatus();
+    }
+    loadProgress = 1;
+    return URL.createObjectURL(new Blob(chunks, { type: 'application/wasm' }));
+  } catch (err) {
+    console.warn('Perceiving Light: runtime prefetch failed, letting MediaPipe fetch it', err);
+    return WASM_BINARY_URL;
+  }
+}
+
+/* Starts as soon as the page opens, while the intro is being read, so by
+   the time Start is tapped most of the download is usually done. */
+function preloadVision() {
+  if (!visionPromise) {
+    visionPromise = Promise.all([import(MEDIAPIPE_URL), fetchRuntime()])
+      .then(([lib, wasmBinaryPath]) => ({
+        lib,
+        fileset: { wasmLoaderPath: WASM_LOADER_URL, wasmBinaryPath }
+      }))
+      .catch((err) => {
+        // Let the next attempt (Start, or a reload) try again from scratch.
+        visionPromise = null;
+        throw err;
+      });
+  }
+  return visionPromise;
+}
 
 async function loadSegmenter() {
   if (segmenterState !== 'idle') return;
   segmenterState = 'loading';
-  showStatus('Loading the model that finds you…');
+  showLoadingStatus();
 
   try {
-    const { FilesetResolver, ImageSegmenter } = await import(MEDIAPIPE_URL);
-    const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM);
+    const { lib, fileset } = await preloadVision();
+    const { ImageSegmenter } = lib;
     const options = (delegate) => ({
       baseOptions: { modelAssetPath: SEGMENTER_MODEL, delegate },
       runningMode: 'VIDEO',
@@ -213,13 +224,38 @@ async function loadSegmenter() {
     }
 
     segmenterState = 'ready';
-    showStatus('Found you. Click into the feed to zoom.', 3500);
+    showStatus('Found you. Tap into the feed to zoom.', 3500);
+    loadFaceDetector(lib, fileset);
   } catch (err) {
     segmenterState = 'failed';
     console.warn('Perceiving Light: segmentation unavailable', err);
     showStatus("The model couldn't load, so the room stays as it is. The lights still work.", 6000);
   }
 }
+
+/* The face detector is a second, tiny model loaded after the first one is
+   running. It never decides what's background; it only marks where the
+   face is, so the face is always kept out of the room's recolor and the
+   lights can aim at it. */
+async function loadFaceDetector(lib, fileset) {
+  const options = (delegate) => ({
+    baseOptions: { modelAssetPath: FACE_MODEL, delegate },
+    runningMode: 'VIDEO',
+    minDetectionConfidence: 0.5
+  });
+  try {
+    try {
+      faceDetector = await lib.FaceDetector.createFromOptions(fileset, options('GPU'));
+    } catch (gpuErr) {
+      faceDetector = await lib.FaceDetector.createFromOptions(fileset, options('CPU'));
+    }
+  } catch (err) {
+    faceDetector = null;
+    console.warn('Perceiving Light: face detector unavailable', err);
+  }
+}
+
+/* ---- Segmentation ------------------------------------------------------ */
 
 function ensureMaskBuffers(w, h) {
   if (maskImage && maskImage.width === w && maskImage.height === h) return;
@@ -237,30 +273,101 @@ function ensureMaskBuffers(w, h) {
   maskReady = false;
 }
 
-function writeMask(mask) {
+function resetMask() {
+  maskReady = false;
+  face = null;
+  faceSeenAt = -Infinity;
+  if (maskSmoothed) maskSmoothed.fill(0);
+}
+
+function writeMask(mask, now) {
   const w = mask.width;
   const h = mask.height;
   const values = mask.getAsFloat32Array();
   ensureMaskBuffers(w, h);
 
   const data = maskImage.data;
-  const keep = maskReady ? MASK_TEMPORAL_KEEP : 0;
+  const first = !maskReady;
   for (let i = 0; i < values.length; i++) {
-    // Blending with the previous mask calms edge flicker between frames,
-    // and the smoothstep tightens the soft band around the outline.
-    const v = maskSmoothed[i] * keep + values[i] * (1 - keep);
+    const prev = maskSmoothed[i];
+    const next = values[i];
+    const v = first ? next : prev + (next - prev) * (next > prev ? MASK_RISE : MASK_FALL);
     maskSmoothed[i] = v;
-    const t = clamp((v - 0.2) / 0.6, 0, 1);
+    // A smoothstep from 0.15 to 0.6 keeps the soft edge narrow and treats
+    // anything the model is fairly sure of as fully you.
+    const t = clamp((v - 0.15) / 0.45, 0, 1);
     data[i * 4 + 3] = Math.round(t * t * (3 - 2 * t) * 255);
   }
   maskCtx.putImageData(maskImage, 0, 0);
+  stampFace(now);
   maskReady = true;
+}
+
+/* Paints a soft oval over the face into the mask, on top of what the
+   segmenter said, so the face itself can never be recolored. */
+function stampFace(now) {
+  if (!face) return;
+  const age = now - faceSeenAt;
+  if (age > FACE_HOLD_MS + FACE_FADE_MS) return;
+  const strength = age <= FACE_HOLD_MS ? 1 : 1 - (age - FACE_HOLD_MS) / FACE_FADE_MS;
+
+  const g = maskCtx;
+  g.save();
+  g.globalCompositeOperation = 'source-over';
+  // The detector's box runs from the brows to the chin; the oval is
+  // widened for the cheeks and ears and raised for the forehead.
+  g.translate(face.cx, face.cy - face.h * 0.12);
+  g.scale(face.w * 0.78, face.h * 1.0);
+  const oval = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+  oval.addColorStop(0, `rgba(255, 255, 255, ${strength})`);
+  oval.addColorStop(0.72, `rgba(255, 255, 255, ${strength})`);
+  oval.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  g.fillStyle = oval;
+  g.beginPath();
+  g.arc(0, 0, 1, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+}
+
+function detectFace(now) {
+  if (!faceDetector) return;
+  let result;
+  try {
+    result = faceDetector.detectForVideo(segCanvas, now);
+  } catch (err) {
+    console.warn('Perceiving Light: face detector stopped', err);
+    faceDetector = null;
+    return;
+  }
+
+  const detections = (result && result.detections) || [];
+  let best = null;
+  detections.forEach((d) => {
+    const box = d.boundingBox;
+    if (box && (!best || box.width * box.height > best.width * best.height)) best = box;
+  });
+  if (!best) return;
+
+  const next = {
+    cx: best.originX + best.width / 2,
+    cy: best.originY + best.height / 2,
+    w: best.width,
+    h: best.height
+  };
+  if (!face || now - faceSeenAt > FACE_HOLD_MS) {
+    face = next;
+  } else {
+    face.cx += (next.cx - face.cx) * FACE_EASE;
+    face.cy += (next.cy - face.cy) * FACE_EASE;
+    face.w += (next.w - face.w) * FACE_EASE;
+    face.h += (next.h - face.h) * FACE_EASE;
+  }
+  faceSeenAt = now;
 }
 
 function runSegmentation(now) {
   if (segmenterState !== 'ready') return;
   if (now - lastSegTime < SEG_MIN_INTERVAL_MS) return;
-  if (videoEl.currentTime === lastSegVideoTime) return;
 
   const vw = videoEl.videoWidth;
   const vh = videoEl.videoHeight;
@@ -269,11 +376,13 @@ function runSegmentation(now) {
   if (segCanvas.width !== sw || segCanvas.height !== sh) {
     segCanvas.width = sw;
     segCanvas.height = sh;
+    resetMask();
   }
   segCtx.drawImage(videoEl, 0, 0, sw, sh);
-
   lastSegTime = now;
-  lastSegVideoTime = videoEl.currentTime;
+
+  segmentCount++;
+  if (segmentCount % FACE_EVERY_N_SEGMENTS === 0) detectFace(now);
 
   try {
     segmenter.segmentForVideo(segCanvas, now, (result) => {
@@ -281,10 +390,9 @@ function runSegmentation(now) {
       if (!masks || !masks.length) return;
       // A one-channel model gives the person's confidence directly; a
       // multi-class one puts background first and the person last.
-      writeMask(masks[masks.length - 1]);
+      writeMask(masks[masks.length - 1], now);
     });
   } catch (err) {
-    maskReady = false;
     console.warn('Perceiving Light: segmentation stopped', err);
 
     // Some phones create the GPU version fine but can't run it; try once
@@ -311,6 +419,18 @@ function failSegmentation() {
   showStatus("The model stopped, so the room stays as it is. The lights still work.", 6000);
 }
 
+/* Where the lights aim, in the camera frame's own pixels: the face when
+   one has been found, otherwise a likely spot for a face in a selfie. */
+function currentLight() {
+  const vw = videoEl.videoWidth;
+  const vh = videoEl.videoHeight;
+  if (face && segCanvas.width) {
+    const s = vw / segCanvas.width;
+    return { W: vw, H: vh, cx: face.cx * s, cy: face.cy * s, r: Math.max(face.w, face.h) * 0.62 * s };
+  }
+  return { W: vw, H: vh, cx: vw / 2, cy: vh * 0.42, r: Math.min(vw, vh) * 0.22 };
+}
+
 /* ---- Camera ------------------------------------------------------------ */
 
 async function startPerceiving() {
@@ -324,6 +444,7 @@ async function startPerceiving() {
     currentStream = stream;
     introEl.classList.add('hide');
     stageEl.classList.remove('hide');
+    stageShown = true;
     stageEl.classList.toggle('perceiving-mirrored', currentFacingMode === 'user');
     videoEl.srcObject = stream;
     await videoEl.play();
@@ -346,8 +467,7 @@ function flipCamera() {
     .then((stream) => {
       currentStream = stream;
       videoEl.srcObject = stream;
-      maskReady = false;
-      lastSegVideoTime = -1;
+      resetMask();
       stageEl.classList.toggle('perceiving-mirrored', currentFacingMode === 'user');
       return videoEl.play();
     })
@@ -573,7 +693,19 @@ function drawSource(ctx, source, rect, sw, sh, cw, ch, mirrored) {
   ctx.restore();
 }
 
-function drawPaneFrame(pane) {
+/* Maps the camera frame's pixels onto this tile's canvas, so a light can
+   be drawn once in frame space and each tile shows its own piece of it. */
+function setFrameTransform(ctx, rect, cw, ch, mirrored) {
+  const a = cw / rect.srcW;
+  const d = ch / rect.srcH;
+  if (mirrored) {
+    ctx.setTransform(-a, 0, 0, d, cw + rect.sx * a, -rect.sy * d);
+  } else {
+    ctx.setTransform(a, 0, 0, d, -rect.sx * a, -rect.sy * d);
+  }
+}
+
+function drawPaneFrame(pane, light) {
   const cw = pane.canvas.width;
   const ch = pane.canvas.height;
   if (!cw || !ch) return;
@@ -590,14 +722,16 @@ function drawPaneFrame(pane) {
   pctx.imageSmoothingEnabled = true;
   pctx.imageSmoothingQuality = 'high';
   drawSource(pctx, videoEl, rect, 1, 1, cw, ch, mirrored);
-  scene.grade(pctx, cw, ch);
+  setFrameTransform(pctx, rect, cw, ch, mirrored);
+  scene.grade(pctx, light);
+  pctx.setTransform(1, 0, 0, 1, 0, 0);
+  pctx.globalCompositeOperation = 'source-over';
 
   const ctx = pane.ctx;
   ctx.globalCompositeOperation = 'source-over';
 
   if (!maskReady) {
     // No mask yet (or no model): show the relit frame as a whole.
-    pctx.globalCompositeOperation = 'source-over';
     ctx.drawImage(pane.personCanvas, 0, 0);
     return;
   }
@@ -606,20 +740,19 @@ function drawPaneFrame(pane) {
   const mw = maskCanvas.width / rect.vw;
   const mh = maskCanvas.height / rect.vh;
   pctx.globalCompositeOperation = 'destination-in';
-  pctx.imageSmoothingQuality = 'high';
   drawSource(pctx, maskCanvas, rect, mw, mh, cw, ch, mirrored);
   pctx.globalCompositeOperation = 'source-over';
 
   // 3. The room: the same crop recolored with the tile's backdrop color
-  // ('color' keeps the room's own light and shadow), then
-  // pulled toward the backdrop's lightness so the person stands out.
+  // ('color' keeps the room's own light and shadow), then pulled toward
+  // the backdrop's lightness so the person stands out.
   const backdrop = pane.backdrop || [40, 60, 90];
   const backdropCss = `rgb(${backdrop[0]}, ${backdrop[1]}, ${backdrop[2]})`;
   ctx.imageSmoothingEnabled = true;
   drawSource(ctx, videoEl, rect, 1, 1, cw, ch, mirrored);
-  fill(ctx, 'color', backdropCss);
+  fillCanvas(ctx, 'color', backdropCss);
   ctx.globalAlpha = 0.45;
-  fill(ctx, 'source-over', backdropCss);
+  fillCanvas(ctx, 'source-over', backdropCss);
   ctx.globalAlpha = 1;
 
   // 4. The person on top.
@@ -722,7 +855,8 @@ let colorFrameCounter = 0;
 function renderPanes(now) {
   if (videoEl.readyState >= 2 && videoEl.videoWidth) {
     runSegmentation(now);
-    panes.forEach(drawPaneFrame);
+    const light = currentLight();
+    panes.forEach((pane) => drawPaneFrame(pane, light));
 
     // Reading pixels back from a canvas is slow, so the color target is
     // refreshed on a slower tick and eased toward every frame.
@@ -746,6 +880,10 @@ function initPerceivingLightPage() {
       truncatePanesAfter(panes.length - 2);
     }
   });
+
+  // Begin the download while the intro is being read. A failure here is
+  // caught again, and reported, when the camera starts.
+  preloadVision().catch(() => {});
 }
 
 if (document.readyState === 'loading') {
