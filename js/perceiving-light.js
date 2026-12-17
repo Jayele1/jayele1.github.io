@@ -162,9 +162,22 @@ function describeCameraError(err) {
    progress count, then handed to MediaPipe as a local blob instead of
    being downloaded a second time. If streaming isn't possible, MediaPipe
    just fetches the file itself. */
+// If the download stalls this long without a byte arriving, it's dropped
+// and MediaPipe is left to fetch the runtime itself, so a slow or blocked
+// stream can never leave the page waiting forever.
+const RUNTIME_STALL_MS = 15000;
+
 async function fetchRuntime() {
+  const controller = new AbortController();
+  let stallTimer = null;
+  const armStallTimer = () => {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => controller.abort(), RUNTIME_STALL_MS);
+  };
+  armStallTimer();
+  debug('Runtime starting');
   try {
-    const response = await fetch(WASM_BINARY_URL);
+    const response = await fetch(WASM_BINARY_URL, { signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     if (!response.body || !response.body.getReader) {
       const blob = await response.blob();
@@ -177,6 +190,7 @@ async function fetchRuntime() {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      armStallTimer();
       chunks.push(value);
       received += value.length;
       loadProgress = Math.min(0.99, received / WASM_BINARY_BYTES);
@@ -189,7 +203,10 @@ async function fetchRuntime() {
   } catch (err) {
     console.warn('Perceiving Light: runtime prefetch failed, letting MediaPipe fetch it', err);
     debug(`Runtime prefetch failed: ${err && err.message}`);
+    loadProgress = 0;
     return WASM_BINARY_URL;
+  } finally {
+    clearTimeout(stallTimer);
   }
 }
 
