@@ -131,6 +131,8 @@ let maskSmoothed = null;
 let maskReady = false;
 
 let segmenter = null;
+let segmenterOnGpu = false;
+let createCpuSegmenter = null;
 let segmenterState = 'idle'; // idle | loading | ready | failed
 let lastSegTime = 0;
 let lastSegVideoTime = -1;
@@ -201,10 +203,13 @@ async function loadSegmenter() {
       outputCategoryMask: false
     });
 
+    createCpuSegmenter = () => ImageSegmenter.createFromOptions(fileset, options('CPU'));
+
     try {
       segmenter = await ImageSegmenter.createFromOptions(fileset, options('GPU'));
+      segmenterOnGpu = true;
     } catch (gpuErr) {
-      segmenter = await ImageSegmenter.createFromOptions(fileset, options('CPU'));
+      segmenter = await createCpuSegmenter();
     }
 
     segmenterState = 'ready';
@@ -279,11 +284,31 @@ function runSegmentation(now) {
       writeMask(masks[masks.length - 1]);
     });
   } catch (err) {
-    segmenterState = 'failed';
     maskReady = false;
     console.warn('Perceiving Light: segmentation stopped', err);
-    showStatus("The model stopped, so the room stays as it is. The lights still work.", 6000);
+
+    // Some phones create the GPU version fine but can't run it; try once
+    // more on the CPU before giving up on the cutout.
+    if (segmenterOnGpu && createCpuSegmenter) {
+      segmenterOnGpu = false;
+      segmenterState = 'loading';
+      try { segmenter.close(); } catch (closeErr) { /* already unusable */ }
+      createCpuSegmenter()
+        .then((cpuSegmenter) => {
+          segmenter = cpuSegmenter;
+          segmenterState = 'ready';
+        })
+        .catch(() => failSegmentation());
+      return;
+    }
+    failSegmentation();
   }
+}
+
+function failSegmentation() {
+  segmenterState = 'failed';
+  maskReady = false;
+  showStatus("The model stopped, so the room stays as it is. The lights still work.", 6000);
 }
 
 /* ---- Camera ------------------------------------------------------------ */
