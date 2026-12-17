@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>Perceiving Light - Joseph Ayele</title>
+    <link rel="shortcut icon" href="../img/favicon.ico" type="image/x-icon">
+    <link rel="icon" href="../img/favicon.ico" type="image/x-icon">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="description" content="A live camera study of how we look in different light: each zoomed tile relights you and recolors the room behind you, all in your browser">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/perceiving.css">
+    <link rel="stylesheet" href="../css/perceiving-light.css">
+    <link rel="stylesheet" href="../css/effects.css">
+</head>
+<body class="perceiving-body">
+    <div id="perceiving-intro" class="perceiving-intro">
+        <a href="../index.html" class="perceiving-home-link"><strong>Joseph Ayele</strong></a>
+        <h1>Perceiving Light</h1>
+        <p>This page turns on your camera and finds you in the frame. Click into the feed to zoom, and each new tile shows you under a different light (golden hour, office fluorescent, neon, candlelight, overcast) while the room behind you takes on a color chosen to contrast with you.</p>
+        <p>Tap a tile's caption to change its light.</p>
+        <p class="perceiving-privacy-note">Nothing is recorded or sent anywhere. The model that finds you downloads once, then every frame is processed on your device and never leaves it.</p>
+        <button type="button" id="perceiving-start-btn" class="perceiving-start-btn">Start</button>
+    </div>
+
+    <div id="perceiving-stage" class="perceiving-stage hide">
+        <video id="perceiving-video" class="perceiving-video" autoplay playsinline muted></video>
+        <div id="perceiving-panes" class="perceiving-panes"></div>
+        <div id="light-status" class="light-status hide" role="status"></div>
+        <button type="button" id="perceiving-flip-btn" class="perceiving-flip-btn" aria-label="Switch camera">
+            <span class="corner-bracket corner-bracket--tl" aria-hidden="true"></span>
+            <span class="corner-bracket corner-bracket--br" aria-hidden="true"></span>
+        </button>
+        <a href="../index.html" class="perceiving-home-link perceiving-home-link--stage"><strong>Joseph Ayele</strong></a>
+    </div>
+
+    <div id="perceiving-fallback" class="perceiving-fallback hide">
+        <a href="../index.html" class="perceiving-home-link"><strong>Joseph Ayele</strong></a>
+        <h1>Perceiving Light</h1>
+        <p id="perceiving-fallback-message">Camera access isn't available right now.</p>
+        <a href="../index.html" class="perceiving-start-btn">Back home</a>
+    </div>
+
+    <script src="../js/perceiving-light.js" type="module"></script>
+    <script src="../js/effects.js"></script>
+</body>
+</html>
