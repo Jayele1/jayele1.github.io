@@ -317,7 +317,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: var(--spacing-sm) 0;
+  margin: var(--spacing-sm) auto;
   padding: 0.75rem 1.75rem;
   min-height: var(--touch-target-min);
   background: var(--secondary-bg);
