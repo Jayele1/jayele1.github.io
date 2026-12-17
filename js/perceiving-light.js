@@ -96,6 +96,15 @@ const sceneForIndex = [0, 1, 2, 3];
 let statusTimer = null;
 let stageShown = false;
 
+// With ?debug in the address, loading steps are printed under the intro,
+// for checking the page on a phone without a console.
+const debugEl = new URLSearchParams(location.search).has('debug')
+  ? introEl.appendChild(Object.assign(document.createElement('p'), { className: 'perceiving-privacy-note' }))
+  : null;
+function debug(message) {
+  if (debugEl) debugEl.textContent = message;
+}
+
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
@@ -172,11 +181,14 @@ async function fetchRuntime() {
       received += value.length;
       loadProgress = Math.min(0.99, received / WASM_BINARY_BYTES);
       showLoadingStatus();
+      debug(`Runtime ${Math.round(loadProgress * 100)}%`);
     }
     loadProgress = 1;
+    debug(`Runtime ready (${received} bytes)`);
     return URL.createObjectURL(new Blob(chunks, { type: 'application/wasm' }));
   } catch (err) {
     console.warn('Perceiving Light: runtime prefetch failed, letting MediaPipe fetch it', err);
+    debug(`Runtime prefetch failed: ${err && err.message}`);
     return WASM_BINARY_URL;
   }
 }
@@ -186,11 +198,12 @@ async function fetchRuntime() {
 function preloadVision() {
   if (!visionPromise) {
     visionPromise = Promise.all([import(MEDIAPIPE_URL), fetchRuntime()])
-      .then(([lib, wasmBinaryPath]) => ({
-        lib,
-        fileset: { wasmLoaderPath: WASM_LOADER_URL, wasmBinaryPath }
-      }))
+      .then(([lib, wasmBinaryPath]) => {
+        debug(`Library and runtime ready${wasmBinaryPath.startsWith('blob:') ? '' : ' (direct)'}`);
+        return { lib, fileset: { wasmLoaderPath: WASM_LOADER_URL, wasmBinaryPath } };
+      })
       .catch((err) => {
+        debug(`Library failed to load: ${err && err.message}`);
         // Let the next attempt (Start, or a reload) try again from scratch.
         visionPromise = null;
         throw err;
