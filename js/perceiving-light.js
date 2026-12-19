@@ -3,7 +3,7 @@
    them. Everything runs on the visitor's device; the only network requests
    are for the MediaPipe library and its two small model files. */
 
-import { ROOM_STYLES } from './perceiving-light-rooms.js?v=20261219c';
+import { ROOM_STYLES } from './perceiving-light-rooms.js?v=20261219d';
 
 const MEDIAPIPE_VERSION = '1.4.0';
 const MEDIAPIPE_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;

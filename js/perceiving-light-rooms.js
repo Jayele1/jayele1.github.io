@@ -286,35 +286,35 @@ export const ROOM_STYLES = [
   // Diagonal pen hatching: short-ish lines, each bent and tilted a little.
   style('Pen hatching', 101, (rand, marks, cw, ch, unit) => {
     layRows(rand, marks, cw, ch, unit, {
-      ...PEN, angle: -0.75, angleJitter: 0.22, spacing: 0.62,
-      lenMin: 1.8, lenMax: 5, gap: 0.9
+      ...PEN, angle: -0.75, angleJitter: 0.22, spacing: 1.15,
+      lenMin: 1.8, lenMax: 5, gap: 1.5
     });
-  }, 0.62, [0]),
+  }, 0.72, [0]),
 
   // Wide brush stripes across the room, wavy and uneven, heavy where each
   // stroke starts and dry where it trails off.
   style('Brush stripes', 202, (rand, marks, cw, ch, unit) => {
     layRows(rand, marks, cw, ch, unit, {
       pointEvery: 0.6, bend: 0.05, wobble: 0.22, waves: 1.8, brush: true,
-      angle: 0.04, angleJitter: 0.08, spacing: 1.25, lenMin: 5, lenMax: 13, gap: 1.6
+      angle: 0.04, angleJitter: 0.08, spacing: 2.2, lenMin: 5, lenMax: 13, gap: 2.6
     });
-  }, 1.35, [0]),
+  }, 1.45, [0]),
 
   // Crosshatching: one layer of hatching everywhere there's some shadow,
   // and a second, crossing layer only in the darker parts.
   style('Crosshatch', 303, (rand, marks, cw, ch, unit) => {
     layRows(rand, marks, cw, ch, unit, {
-      ...PEN, angle: -0.8, angleJitter: 0.18, spacing: 0.72, lenMin: 2, lenMax: 6, gap: 0.8
+      ...PEN, angle: -0.8, angleJitter: 0.18, spacing: 1.3, lenMin: 2, lenMax: 6, gap: 1.4
     });
     layRows(rand, marks, cw, ch, unit, {
-      ...PEN, angle: 0.75, angleJitter: 0.18, spacing: 0.72, lenMin: 2, lenMax: 6, gap: 0.8, layer: 1
+      ...PEN, angle: 0.75, angleJitter: 0.18, spacing: 1.3, lenMin: 2, lenMax: 6, gap: 1.4, layer: 1
     });
-  }, 0.5, [0.05, 0.42]),
+  }, 0.6, [0.05, 0.45]),
 
   // Loose sketching: short strokes of mixed length and direction.
   style('Sketch', 404, (rand, marks, cw, ch, unit) => {
     layScatter(rand, marks, cw, ch, unit, {
-      pointEvery: 0.55, bend: 0.25, wobble: 0.1, waves: 1, spacing: 1.05, lenMin: 0.9, lenMax: 3.2
+      pointEvery: 0.55, bend: 0.25, wobble: 0.1, waves: 1, spacing: 1.8, lenMin: 0.9, lenMax: 3.2
     });
-  }, 0.55, [0.08])
+  }, 0.65, [0.08])
 ];
