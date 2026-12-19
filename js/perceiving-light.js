@@ -3,7 +3,7 @@
    them. Everything runs on the visitor's device; the only network requests
    are for the MediaPipe library and its two small model files. */
 
-import { ROOM_STYLES } from './perceiving-light-rooms.js?v=20261219b';
+import { ROOM_STYLES } from './perceiving-light-rooms.js?v=20261219c';
 
 const MEDIAPIPE_VERSION = '1.4.0';
 const MEDIAPIPE_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
@@ -762,18 +762,37 @@ function drawPaneFrame(pane) {
   drawSource(pctx, maskCanvas, rect, mw, mh, cw, ch, mirrored);
   pctx.globalCompositeOperation = 'source-over';
 
-  // 3. The room, repainted in this tile's style from its backdrop color.
-  const colors = roomColors(pane.backdrop || [40, 60, 90]);
-  ctx.imageSmoothingEnabled = true;
-  ctx.globalAlpha = 1;
-  roomStyleOf(pane).draw(ctx, {
-    cw,
-    ch,
-    ...colors,
-    drawRoomInto: (target, w, h) => drawSource(target, videoEl, rect, 1, 1, w, h, mirrored)
-  });
+  // 3. The room, redrawn by hand in this tile's style from its backdrop
+  // color. Drawing hundreds of marks is the slow part, so each tile redraws
+  // its room every few frames, in turn with the others, like hand-drawn
+  // animation; you, on top, still move at the camera's full speed.
+  if (!pane.roomCanvas) {
+    pane.roomCanvas = document.createElement('canvas');
+    pane.roomCtx = pane.roomCanvas.getContext('2d');
+    pane.roomCache = {};
+  }
+  const sized = pane.roomCanvas.width === cw && pane.roomCanvas.height === ch;
+  if (!sized || !pane.roomDrawn || (frameCount + pane.index) % ROOM_REDRAW_EVERY_N_FRAMES === 0) {
+    if (!sized) {
+      pane.roomCanvas.width = cw;
+      pane.roomCanvas.height = ch;
+    }
+    const rctx = pane.roomCtx;
+    rctx.imageSmoothingEnabled = true;
+    roomStyleOf(pane).draw(rctx, {
+      cw,
+      ch,
+      ...roomColors(pane.backdrop || [40, 60, 90]),
+      cache: pane.roomCache,
+      drawRoomInto: (target, w, h) => drawSource(target, videoEl, rect, 1, 1, w, h, mirrored)
+    });
+    rctx.globalCompositeOperation = 'source-over';
+    rctx.globalAlpha = 1;
+    pane.roomDrawn = true;
+  }
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
+  ctx.drawImage(pane.roomCanvas, 0, 0);
 
   // On the color tick, read the room's average color before the person is
   // laid over it, for the contrast score.
@@ -838,9 +857,8 @@ function contrastingBackdrop(rgb, paneIndex) {
   return hslToRgb(hue, sat, lerp(calmLight, loudLight, t));
 }
 
-/* The second color each style draws with: "ink" is a shade on the other
-   side of the backdrop's lightness, further away the louder the dial;
-   "partner" is a neighboring hue for the gradient's far end. */
+/* The second color the marks are drawn in: "ink" is a shade on the other
+   side of the backdrop's lightness, further away the louder the dial. */
 function roomColors(paper) {
   const { h, s, l } = rgbToHsl(paper[0], paper[1], paper[2]);
   const inkIsLight = l < 0.5;
@@ -848,7 +866,6 @@ function roomColors(paper) {
   return {
     paper,
     ink: hslToRgb((h + 35) % 360, Math.max(0.35, s * 0.8), inkLight),
-    partner: hslToRgb((h + 90) % 360, Math.min(0.85, s + 0.1), clamp(l + (l < 0.5 ? 0.12 : -0.12), 0.08, 0.92)),
     inkIsLight
   };
 }
@@ -923,10 +940,13 @@ function easeBackdrops() {
 
 let colorFrameCounter = 0;
 let roomSampleDue = false;
+let frameCount = 0;
+const ROOM_REDRAW_EVERY_N_FRAMES = 3;
 
 function renderPanes(now) {
   if (videoEl.readyState >= 2 && videoEl.videoWidth) {
     runSegmentation(now);
+    frameCount++;
 
     // Reading pixels back from a canvas is slow, so the color target and
     // the contrast score are refreshed on a slower tick and eased toward
