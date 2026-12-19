@@ -1,7 +1,9 @@
 /* Perceiving Light: the Perceiving zoom grid, plus a person segmentation
-   model so each tile can recolor the room behind
+   model so each tile can repaint the room behind
    them. Everything runs on the visitor's device; the only network requests
    are for the MediaPipe library and its two small model files. */
+
+import { ROOM_STYLES } from './perceiving-light-rooms.js?v=20261219b';
 
 const MEDIAPIPE_VERSION = '1.4.0';
 const MEDIAPIPE_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
@@ -23,6 +25,7 @@ const flipBtn = document.getElementById('perceiving-flip-btn');
 const videoEl = document.getElementById('perceiving-video');
 const panesContainer = document.getElementById('perceiving-panes');
 const statusEl = document.getElementById('light-status');
+const dialEl = document.getElementById('light-dial-input');
 
 const ZOOM_STEP = 2.2;
 const MIN_ZOOM = 1;
@@ -51,10 +54,14 @@ const FACE_HOLD_MS = 900;
 const FACE_FADE_MS = 400;
 const FACE_EASE = 0.35;
 
-// Each new tile pushes the backdrop hue a little further around the wheel
-// from the exact complement, so tiles stay distinct even when two tiles
-// show the person in a similar color.
-const BACKDROP_HUE_OFFSETS = [0, 38, -38, 76];
+// How far each tile's backdrop hue sits from the person's own hue, at the
+// calm and loud ends of the dial. Calm stays near your colors; loud goes
+// to the opposite side of the wheel, nudged per tile so tiles stay distinct.
+const CALM_HUE_OFFSETS = [20, -20, 42, -42];
+const LOUD_HUE_OFFSETS = [180, 218, 142, 256];
+
+// The dial, 0 (calm) to 1 (loud).
+let loudness = 0.75;
 
 // Small shared canvases: one to read a tile's average person color from,
 // one holding the downscaled frame the models read, and one holding the
@@ -112,12 +119,6 @@ function debug(topic, message) {
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
-}
-
-function fillCanvas(ctx, mode, style) {
-  ctx.globalCompositeOperation = mode;
-  ctx.fillStyle = style;
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
 }
 
 function showStatus(message, hideAfterMs) {
@@ -615,10 +616,17 @@ function updatePaneLabel(pane) {
   const zoomText = pane.index === 0 ? 'LIVE' : `×${pane.zoom.toFixed(1)}`;
   if (segmenterState === 'failed') {
     pane.name.textContent = 'Room color off';
+    pane.meta.textContent = zoomText;
+  } else if (!maskReady || !pane.backdrop) {
+    pane.name.textContent = 'Finding you…';
+    pane.meta.textContent = zoomText;
   } else {
-    pane.name.textContent = maskReady && pane.backdrop ? toHex(pane.backdrop) : 'Finding you…';
+    pane.name.textContent = `${roomStyleOf(pane).name} · ${toHex(pane.backdrop)}`;
+    // How much you stand out from this tile's room, as a contrast ratio
+    // from 1:1 (the same) to 21:1 (black on white).
+    const contrast = pane.contrast ? `contrast ${pane.contrast.toFixed(1)}:1 · ` : '';
+    pane.meta.textContent = `${contrast}${zoomText}`;
   }
-  pane.meta.textContent = zoomText;
 }
 
 function localPointFromEvent(pane, e) {
@@ -754,17 +762,22 @@ function drawPaneFrame(pane) {
   drawSource(pctx, maskCanvas, rect, mw, mh, cw, ch, mirrored);
   pctx.globalCompositeOperation = 'source-over';
 
-  // 3. The room: the same crop recolored with the tile's backdrop color
-  // ('color' keeps the room's own light and shadow), then pulled toward
-  // the backdrop's lightness so the person stands out.
-  const backdrop = pane.backdrop || [40, 60, 90];
-  const backdropCss = `rgb(${backdrop[0]}, ${backdrop[1]}, ${backdrop[2]})`;
+  // 3. The room, repainted in this tile's style from its backdrop color.
+  const colors = roomColors(pane.backdrop || [40, 60, 90]);
   ctx.imageSmoothingEnabled = true;
-  drawSource(ctx, videoEl, rect, 1, 1, cw, ch, mirrored);
-  fillCanvas(ctx, 'color', backdropCss);
-  ctx.globalAlpha = 0.45;
-  fillCanvas(ctx, 'source-over', backdropCss);
   ctx.globalAlpha = 1;
+  roomStyleOf(pane).draw(ctx, {
+    cw,
+    ch,
+    ...colors,
+    drawRoomInto: (target, w, h) => drawSource(target, videoEl, rect, 1, 1, w, h, mirrored)
+  });
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+
+  // On the color tick, read the room's average color before the person is
+  // laid over it, for the contrast score.
+  if (roomSampleDue) pane.roomColor = averageColor(pane.canvas);
 
   // 4. The person on top.
   ctx.globalCompositeOperation = 'source-over';
@@ -802,21 +815,65 @@ function hslToRgb(h, s, l) {
   return [f(0) * 255, f(8) * 255, f(4) * 255];
 }
 
-/* The backdrop takes the hue opposite the person's average color under
-   in this tile, and the opposite lightness: a light-skinned or
-   brightly lit face gets a deep backdrop, a darker one gets a pale one. */
-function contrastingBackdrop(rgb, paneIndex) {
-  const { h, s, l } = rgbToHsl(rgb[0], rgb[1], rgb[2]);
-  const offset = BACKDROP_HUE_OFFSETS[paneIndex % BACKDROP_HUE_OFFSETS.length];
-  const hue = (h + 180 + offset + 360) % 360;
-  const sat = clamp(0.62 + (0.35 - s) * 0.4, 0.45, 0.8);
-  const light = l > 0.48 ? 0.24 : 0.7;
-  return hslToRgb(hue, sat, light);
+function lerp(a, b, t) {
+  return a + (b - a) * t;
 }
 
-function samplePersonColor(pane) {
+function roomStyleOf(pane) {
+  return ROOM_STYLES[pane.index % ROOM_STYLES.length];
+}
+
+/* The backdrop is set by the dial. At the loud end it takes the hue
+   opposite the person's average color in this tile and the opposite
+   lightness (a lighter face gets a deep room, a darker one a pale room).
+   At the calm end it stays close to the person's own hue and lightness. */
+function contrastingBackdrop(rgb, paneIndex) {
+  const { h, s, l } = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+  const i = paneIndex % CALM_HUE_OFFSETS.length;
+  const t = loudness;
+  const hue = (h + lerp(CALM_HUE_OFFSETS[i], LOUD_HUE_OFFSETS[i], t) + 720) % 360;
+  const sat = lerp(0.3, clamp(0.62 + (0.35 - s) * 0.4, 0.45, 0.85), t);
+  const calmLight = clamp(l + (l > 0.48 ? -0.1 : 0.1), 0.12, 0.88);
+  const loudLight = l > 0.48 ? 0.16 : 0.84;
+  return hslToRgb(hue, sat, lerp(calmLight, loudLight, t));
+}
+
+/* The second color each style draws with: "ink" is a shade on the other
+   side of the backdrop's lightness, further away the louder the dial;
+   "partner" is a neighboring hue for the gradient's far end. */
+function roomColors(paper) {
+  const { h, s, l } = rgbToHsl(paper[0], paper[1], paper[2]);
+  const inkIsLight = l < 0.5;
+  const inkLight = inkIsLight ? lerp(Math.min(0.95, l + 0.22), 0.92, loudness) : lerp(Math.max(0.05, l - 0.22), 0.1, loudness);
+  return {
+    paper,
+    ink: hslToRgb((h + 35) % 360, Math.max(0.35, s * 0.8), inkLight),
+    partner: hslToRgb((h + 90) % 360, Math.min(0.85, s + 0.1), clamp(l + (l < 0.5 ? 0.12 : -0.12), 0.08, 0.92)),
+    inkIsLight
+  };
+}
+
+/* WCAG relative luminance and contrast ratio, the usual measure of how
+   readable one color is on another. */
+function luminance(rgb) {
+  const c = rgb.map((v) => {
+    const x = v / 255;
+    return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+
+function contrastRatio(a, b) {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/* Average color of a canvas, weighted by alpha; null when there's too
+   little there to judge. */
+function averageColor(canvas) {
   sampleCtx.clearRect(0, 0, sampleCanvas.width, sampleCanvas.height);
-  sampleCtx.drawImage(pane.personCanvas, 0, 0, sampleCanvas.width, sampleCanvas.height);
+  sampleCtx.drawImage(canvas, 0, 0, sampleCanvas.width, sampleCanvas.height);
   const data = sampleCtx.getImageData(0, 0, sampleCanvas.width, sampleCanvas.height).data;
 
   let r = 0;
@@ -831,19 +888,22 @@ function samplePersonColor(pane) {
     weight += a;
   }
 
-  // Too little of the person in this tile to judge: keep the last target.
   if (weight < 0.5) return null;
-  return [r / weight, g / weight, b / weight];
+  const color = [r / weight, g / weight, b / weight];
+  // How much of the canvas this covers, 0 to 1.
+  color.coverage = weight / (sampleCanvas.width * sampleCanvas.height);
+  return color;
 }
 
 function updateBackdropTargets() {
   panes.forEach((pane) => {
-    const personColor = samplePersonColor(pane);
-    if (personColor) {
-      pane.backdropTarget = contrastingBackdrop(personColor, pane.index);
-    } else if (!pane.backdropTarget) {
-      pane.backdropTarget = contrastingBackdrop([200, 150, 120], pane.index);
-    }
+    // Too little of the person in this tile to judge: keep the last color.
+    const personColor = averageColor(pane.personCanvas);
+    if (personColor) pane.personColor = personColor;
+    pane.backdropTarget = contrastingBackdrop(pane.personColor || [200, 150, 120], pane.index);
+    // Scored only while some of the room is in view around you.
+    const roomInView = personColor && personColor.coverage < 0.9;
+    pane.contrast = roomInView && pane.roomColor ? contrastRatio(personColor, pane.roomColor) : null;
   });
 }
 
@@ -862,17 +922,21 @@ function easeBackdrops() {
 }
 
 let colorFrameCounter = 0;
+let roomSampleDue = false;
 
 function renderPanes(now) {
   if (videoEl.readyState >= 2 && videoEl.videoWidth) {
     runSegmentation(now);
-    panes.forEach((pane) => drawPaneFrame(pane));
 
-    // Reading pixels back from a canvas is slow, so the color target is
-    // refreshed on a slower tick and eased toward every frame.
+    // Reading pixels back from a canvas is slow, so the color target and
+    // the contrast score are refreshed on a slower tick and eased toward
+    // every frame.
     colorFrameCounter++;
-    if (colorFrameCounter >= COLOR_UPDATE_EVERY_N_FRAMES) {
+    roomSampleDue = colorFrameCounter >= COLOR_UPDATE_EVERY_N_FRAMES;
+    panes.forEach((pane) => drawPaneFrame(pane));
+    if (roomSampleDue) {
       colorFrameCounter = 0;
+      roomSampleDue = false;
       updateBackdropTargets();
       panes.forEach(updatePaneLabel);
     }
@@ -884,6 +948,16 @@ function renderPanes(now) {
 function initPerceivingLightPage() {
   startBtn.addEventListener('click', startPerceiving);
   flipBtn.addEventListener('click', flipCamera);
+
+  // The dial moves every tile's backdrop between calm and loud; the
+  // backdrops ease to their new colors over the next few frames.
+  loudness = Number(dialEl.value) / 100;
+  dialEl.addEventListener('input', () => {
+    loudness = Number(dialEl.value) / 100;
+    panes.forEach((pane) => {
+      if (pane.personColor) pane.backdropTarget = contrastingBackdrop(pane.personColor, pane.index);
+    });
+  });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && panes.length > 1) {

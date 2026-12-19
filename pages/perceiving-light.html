@@ -7,20 +7,21 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="description" content="A live camera study: each zoomed tile paints the room behind you a color chosen to contrast with you, all in your browser">
+    <meta name="description" content="A live camera study: each zoomed tile repaints the room behind you in its own style and scores how much you stand out, all in your browser">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/style.css">
     <link rel="stylesheet" href="../css/perceiving.css">
-    <link rel="stylesheet" href="../css/perceiving-light.css?v=20261219a">
+    <link rel="stylesheet" href="../css/perceiving-light.css?v=20261219b">
     <link rel="stylesheet" href="../css/effects.css">
 </head>
 <body class="perceiving-body">
     <div id="perceiving-intro" class="perceiving-intro">
         <a href="../index.html" class="perceiving-home-link"><strong>Joseph Ayele</strong></a>
         <h1>Perceiving Light</h1>
-        <p>This page turns on your camera and finds you in the frame. Click into the feed to zoom, and each new tile paints the room behind you a different color, chosen to contrast with you. You stay exactly as the camera sees you.</p>
+        <p>This page turns on your camera and finds you in the frame. Click into the feed to zoom, and each new tile repaints the room behind you in its own style (a two-color print, halftone dots, engraved stripes, a soft gradient) in a color chosen against yours. You stay exactly as the camera sees you.</p>
+        <p>Each tile scores how much you stand out from its room, and the dial at the top takes every room from calm colors close to yours to loud ones.</p>
         <p class="perceiving-privacy-note">Nothing is recorded or sent anywhere. The small models that find you start downloading when this page opens, and after that every frame is processed on your device and never leaves it.</p>
         <button type="button" id="perceiving-start-btn" class="perceiving-start-btn">Start</button>
     </div>
@@ -28,6 +29,11 @@
     <div id="perceiving-stage" class="perceiving-stage hide">
         <video id="perceiving-video" class="perceiving-video" autoplay playsinline muted></video>
         <div id="perceiving-panes" class="perceiving-panes"></div>
+        <label class="light-dial">
+            <span class="light-dial-end">Calm</span>
+            <input type="range" id="light-dial-input" min="0" max="100" value="75" aria-label="Room colors, from calm to loud">
+            <span class="light-dial-end">Loud</span>
+        </label>
         <div id="light-status" class="light-status hide" role="status"></div>
         <button type="button" id="perceiving-flip-btn" class="perceiving-flip-btn" aria-label="Switch camera">
             <span class="corner-bracket corner-bracket--tl" aria-hidden="true"></span>
@@ -43,7 +49,7 @@
         <a href="../index.html" class="perceiving-start-btn">Back home</a>
     </div>
 
-    <script src="../js/perceiving-light.js?v=20261219a" type="module"></script>
+    <script src="../js/perceiving-light.js?v=20261219b" type="module"></script>
     <script src="../js/effects.js"></script>
 </body>
 </html>
