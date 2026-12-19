@@ -6,7 +6,7 @@
 const MEDIAPIPE_VERSION = '1.4.0';
 const MEDIAPIPE_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
 const MEDIAPIPE_URL = `${MEDIAPIPE_BASE}/vision_bundle.mjs`;
-const WASM_LOADER_URL = `${MEDIAPIPE_BASE}/wasm/vision_wasm_internal.js`;
+const MEDIAPIPE_WASM_DIR = `${MEDIAPIPE_BASE}/wasm`;
 const WASM_BINARY_URL = `${MEDIAPIPE_BASE}/wasm/vision_wasm_internal.wasm`;
 // The runtime's size, for the loading percentage. The CDN may compress the
 // download, so the response's own length can't be trusted for this.
@@ -93,13 +93,21 @@ let panes = [];
 let statusTimer = null;
 let stageShown = false;
 
-// With ?debug in the address, loading steps are printed under the intro,
-// for checking the page on a phone without a console.
-const debugEl = new URLSearchParams(location.search).has('debug')
-  ? introEl.appendChild(Object.assign(document.createElement('p'), { className: 'perceiving-privacy-note' }))
+// With ?debug in the address, each loading step and, once the camera runs,
+// what the model sees are printed in a small panel at the bottom of the
+// screen, for checking the page on a phone without a console.
+const DEBUG = new URLSearchParams(location.search).has('debug');
+const debugLines = new Map();
+const debugEl = DEBUG
+  ? document.body.appendChild(Object.assign(document.createElement('pre'), {
+    style: 'position:fixed;left:0;right:0;bottom:0;z-index:50;margin:0;padding:6px 10px;'
+      + 'background:rgba(0,0,0,0.75);color:#5effc0;font:11px/1.4 monospace;white-space:pre-wrap;pointer-events:none'
+  }))
   : null;
-function debug(message) {
-  if (debugEl) debugEl.textContent = message;
+function debug(topic, message) {
+  if (!debugEl) return;
+  debugLines.set(topic, message);
+  debugEl.textContent = Array.from(debugLines, ([key, value]) => `${key}: ${value}`).join('\n');
 }
 
 function clamp(value, min, max) {
@@ -155,13 +163,12 @@ function describeCameraError(err) {
 
 /* ---- Loading ----------------------------------------------------------- */
 
-/* The 14 MB runtime is most of the wait, so it's fetched here with a
-   progress count, then handed to MediaPipe as a local blob instead of
-   being downloaded a second time. If streaming isn't possible, MediaPipe
-   just fetches the file itself. */
+/* The 14 MB runtime is most of the wait, so it's downloaded here with a
+   progress count as soon as the page opens. The bytes aren't kept: the
+   point is to have the file in the browser's cache, so MediaPipe's own
+   request for it, made the usual way, is answered at once. */
 // If the download stalls this long without a byte arriving, it's dropped
-// and MediaPipe is left to fetch the runtime itself, so a slow or blocked
-// stream can never leave the page waiting forever.
+// and MediaPipe simply fetches the runtime itself.
 const RUNTIME_STALL_MS = 15000;
 
 async function fetchRuntime() {
@@ -172,36 +179,34 @@ async function fetchRuntime() {
     stallTimer = setTimeout(() => controller.abort(), RUNTIME_STALL_MS);
   };
   armStallTimer();
-  debug('Runtime starting');
+  debug('runtime', 'starting');
   try {
     const response = await fetch(WASM_BINARY_URL, { signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     if (!response.body || !response.body.getReader) {
-      const blob = await response.blob();
-      return URL.createObjectURL(new Blob([blob], { type: 'application/wasm' }));
+      await response.arrayBuffer();
+      loadProgress = 1;
+      debug('runtime', 'downloaded');
+      return;
     }
 
     const reader = response.body.getReader();
-    const chunks = [];
     let received = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       armStallTimer();
-      chunks.push(value);
       received += value.length;
       loadProgress = Math.min(0.99, received / WASM_BINARY_BYTES);
       showLoadingStatus();
-      debug(`Runtime ${Math.round(loadProgress * 100)}%`);
+      debug('runtime', `${Math.round(loadProgress * 100)}%`);
     }
     loadProgress = 1;
-    debug(`Runtime ready (${received} bytes)`);
-    return URL.createObjectURL(new Blob(chunks, { type: 'application/wasm' }));
+    debug('runtime', `downloaded (${received} bytes)`);
   } catch (err) {
-    console.warn('Perceiving Light: runtime prefetch failed, letting MediaPipe fetch it', err);
-    debug(`Runtime prefetch failed: ${err && err.message}`);
+    console.warn('Perceiving Light: runtime prefetch failed, MediaPipe will fetch it', err);
+    debug('runtime', `prefetch failed (${err && err.message}), MediaPipe will fetch it`);
     loadProgress = 0;
-    return WASM_BINARY_URL;
   } finally {
     clearTimeout(stallTimer);
   }
@@ -212,12 +217,15 @@ async function fetchRuntime() {
 function preloadVision() {
   if (!visionPromise) {
     visionPromise = Promise.all([import(MEDIAPIPE_URL), fetchRuntime()])
-      .then(([lib, wasmBinaryPath]) => {
-        debug(`Library and runtime ready${wasmBinaryPath.startsWith('blob:') ? '' : ' (direct)'}`);
-        return { lib, fileset: { wasmLoaderPath: WASM_LOADER_URL, wasmBinaryPath } };
+      .then(async ([lib]) => {
+        // The same resolver the original version used: it also picks the
+        // right runtime for browsers without SIMD support.
+        const fileset = await lib.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_DIR);
+        debug('library', 'ready');
+        return { lib, fileset };
       })
       .catch((err) => {
-        debug(`Library failed to load: ${err && err.message}`);
+        debug('library', `failed: ${err && err.message}`);
         // Let the next attempt (Start, or a reload) try again from scratch.
         visionPromise = null;
         throw err;
@@ -243,18 +251,22 @@ async function loadSegmenter() {
 
     createCpuSegmenter = () => ImageSegmenter.createFromOptions(fileset, options('CPU'));
 
+    debug('segmenter', 'creating');
     try {
       segmenter = await ImageSegmenter.createFromOptions(fileset, options('GPU'));
       segmenterOnGpu = true;
     } catch (gpuErr) {
+      debug('segmenter', `GPU failed (${gpuErr && gpuErr.message}), trying CPU`);
       segmenter = await createCpuSegmenter();
     }
 
     segmenterState = 'ready';
+    debug('segmenter', `ready on ${segmenterOnGpu ? 'GPU' : 'CPU'}`);
     showStatus('Found you. Tap into the feed to zoom.', 3500);
     loadFaceDetector(lib, fileset);
   } catch (err) {
     segmenterState = 'failed';
+    debug('segmenter', `failed: ${err && err.message}`);
     console.warn('Perceiving Light: segmentation unavailable', err);
     showStatus("The model that finds you couldn't load, so the room can't change color. Reload the page to try again.");
   }
@@ -275,8 +287,10 @@ async function loadFaceDetector(lib, fileset) {
     } catch (gpuErr) {
       faceDetector = await lib.FaceDetector.createFromOptions(fileset, options('CPU'));
     }
+    debug('face', 'ready');
   } catch (err) {
     faceDetector = null;
+    debug('face', `failed: ${err && err.message}`);
     console.warn('Perceiving Light: face detector unavailable', err);
   }
 }
@@ -327,6 +341,14 @@ function writeMask(mask, now) {
   maskCtx.putImageData(maskImage, 0, 0);
   stampFace(now);
   maskReady = true;
+
+  if (DEBUG && segmentCount % 15 === 0) {
+    let person = 0;
+    for (let i = 0; i < values.length; i++) if (values[i] > 0.5) person++;
+    debug('mask', `${w}x${h}, person ${Math.round((100 * person) / values.length)}% of frame, `
+      + `face ${face && now - faceSeenAt < FACE_HOLD_MS ? 'found' : 'not found'}, `
+      + `video ${videoEl.videoWidth}x${videoEl.videoHeight}`);
+  }
 }
 
 /* Paints a soft oval over the face into the mask, on top of what the
@@ -419,6 +441,7 @@ function runSegmentation(now) {
       writeMask(masks[masks.length - 1], now);
     });
   } catch (err) {
+    debug('mask', `segmentation error: ${err && err.message}`);
     console.warn('Perceiving Light: segmentation stopped', err);
 
     // Some phones create the GPU version fine but can't run it; try once
@@ -871,6 +894,31 @@ function initPerceivingLightPage() {
   // Begin the download while the intro is being read. A failure here is
   // caught again, and reported, when the camera starts.
   preloadVision().catch(() => {});
+
+  // With ?debug, also build the model and run it once on a blank frame
+  // before the camera starts, so the panel shows whether it works here.
+  if (DEBUG) {
+    loadSegmenter().then(() => {
+      if (segmenterState !== 'ready') return;
+      const test = document.createElement('canvas');
+      test.width = SEG_WIDTH;
+      test.height = 144;
+      const tctx = test.getContext('2d');
+      tctx.fillStyle = '#808080';
+      tctx.fillRect(0, 0, test.width, test.height);
+      try {
+        segmenter.segmentForVideo(test, performance.now(), (result) => {
+          const masks = result.confidenceMasks;
+          const mask = masks && masks[masks.length - 1];
+          debug('self-test', mask
+            ? `mask ${mask.width}x${mask.height} from ${masks.length} channel(s)`
+            : 'no mask returned');
+        });
+      } catch (err) {
+        debug('self-test', `error: ${err && err.message}`);
+      }
+    });
+  }
 }
 
 if (document.readyState === 'loading') {
