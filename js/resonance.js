@@ -1,6 +1,6 @@
 // Resonance: listens to sound, finds its strongest pitch, and shakes sand
 // on a steel plate into that pitch's pattern (a Chladni figure).
-import * as sim from './resonance-sim.js?v=20261229b';
+import * as sim from './resonance-sim.js?v=20261229c';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('res-canvas');
@@ -224,7 +224,8 @@ function updatePlay() {
 // ---------- Listening ----------
 let level = 0, amp = 0;
 let heardHz = 0;
-let candidate = -1, candidateSince = 0;
+const heard = []; // [time, pattern, time, pattern, ...]
+let lastSwitch = 0;
 
 function listen(now) {
     analyser.getFloatTimeDomainData(timeData);
@@ -250,10 +251,26 @@ function listen(now) {
     const p = denom ? 0.5 * (a - c) / denom : 0;
     heardHz = (bestK + p) * binHz;
 
-    // A new pattern only once the pitch has held for a moment.
+    // Follow the main note over the last moment, not every flicker, so a
+    // busy song still gives the sand time to settle into a figure.
     const idx = sim.modeForFrequency(heardHz);
-    if (idx !== candidate) { candidate = idx; candidateSince = now; }
-    else if (now - candidateSince > 110 && amp > 0.05) setMode(idx);
+    if (amp < 0.05) return;
+    heard.push(now, idx);
+    const windowMs = source === 'mic' ? 350 : 650;
+    while (heard.length && heard[0] < now - windowMs) heard.splice(0, 2);
+    const counts = new Map();
+    let top = idx, topCount = 0;
+    for (let i = 1; i < heard.length; i += 2) {
+        const c = (counts.get(heard[i]) || 0) + 1;
+        counts.set(heard[i], c);
+        if (c > topCount) { topCount = c; top = heard[i]; }
+    }
+    const share = topCount / (heard.length / 2);
+    const hold = source === 'mic' ? 250 : 600;
+    if (top !== modeIndex && share > 0.5 && now - lastSwitch > hold) {
+        setMode(top);
+        lastSwitch = now;
+    }
 }
 
 // ---------- Loop ----------
@@ -317,6 +334,7 @@ function shareOrDownload(blob, name) {
         });
     } else {
         download(blob, name);
+        setStatus(`Saved ${name} to your downloads.`);
     }
 }
 
@@ -378,6 +396,7 @@ function startRecording() {
         clip = new Blob(recChunks, { type: mime.split(';')[0] });
         clip.ext = mime.includes('mp4') ? 'mp4' : 'webm';
         recBtn.textContent = 'Record clip';
+        recBtn.removeAttribute('aria-label');
         recBtn.classList.remove('is-recording');
         saveClipBtn.classList.remove('hide');
         saveClipBtn.textContent = `Save clip (${Math.max(1, Math.round((performance.now() - recStart) / 1000))} s)`;
@@ -388,6 +407,7 @@ function startRecording() {
     clip = null;
     saveClipBtn.classList.add('hide');
     recBtn.classList.add('is-recording');
+    recBtn.setAttribute('aria-label', 'Stop recording');
     const tick = () => {
         const s = Math.floor((performance.now() - recStart) / 1000);
         recBtn.textContent = `Stop · 0:${String(s).padStart(2, '0')}`;
