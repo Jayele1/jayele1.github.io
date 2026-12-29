@@ -1,6 +1,6 @@
 // Resonance: listens to sound, finds its strongest pitch, and shakes sand
 // on a steel plate into that pitch's pattern (a Chladni figure).
-import * as sim from './resonance-sim.js?v=20261229a';
+import * as sim from './resonance-sim.js?v=20261229b';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('res-canvas');
@@ -41,7 +41,7 @@ function sizeCanvas() {
     post = sim.makePost(S);
     image = ctx2d.createImageData(S, S);
     pixels = new Uint32Array(image.data.buffer);
-    const count = Math.max(7000, Math.min(18000, Math.round(15000 * (S / 720) ** 2)));
+    const count = Math.max(9000, Math.min(22000, Math.round(20000 * (S / 720) ** 2)));
     grains = sim.makeGrains(count, rng);
     if (old) { // keep the pattern when the window resizes
         for (let i = 0; i < count; i++) {
@@ -129,7 +129,7 @@ function startTones() {
         while (toneNext < ac.currentTime + 0.6) {
             const moves = [-3, -2, -1, 1, 2, 3, 4];
             toneStep = Math.max(0, Math.min(17, toneStep + moves[(rng() * moves.length) | 0]));
-            const len = rng() < 0.25 ? 3.2 : 1.8;
+            const len = rng() < 0.25 ? 4 : 2.6;
             playTone(toneNext, toneFreq(toneStep), len + 0.6);
             toneNext += len;
         }

@@ -79,8 +79,8 @@ export function scatter(g, rng) {
     }
 }
 
-const JITTER = 0.0105; // how far a grain hops on the loudest part of the plate
-const DRIFT = 0.0034;  // how strongly it slides toward the still lines
+const JITTER = 0.017;  // how far a grain hops on the loudest part of the plate
+const DRIFT = 0.0056;  // how strongly it slides toward the still lines
 const FLOOR = 0.1;    // the still lines still tremble a little
 
 // One frame of shaking. amp is 0..1 (how hard the plate vibrates),

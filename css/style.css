@@ -233,6 +233,10 @@ body {
   background: url('../img/silhouette-thumb.png') center / cover no-repeat;
 }
 
+.project-image--resonance {
+  background: url('../img/resonance-thumb.png') center / cover no-repeat;
+}
+
 .project-image--perceiving {
   background: #000;
   display: flex;
