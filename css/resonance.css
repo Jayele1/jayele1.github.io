@@ -1,0 +1,268 @@
+.resonance-body {
+  background: var(--primary-bg);
+  min-height: 100vh;
+}
+
+.resonance-home-link {
+  position: absolute;
+  top: 1.5rem;
+  left: 1.5rem;
+  color: var(--text-on-dark);
+  text-decoration: none;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.125rem;
+  z-index: 10;
+}
+
+.resonance-home-link:hover {
+  color: var(--accent-color);
+  text-decoration: none;
+}
+
+.resonance-header {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 5rem 1.75rem 1.5rem;
+}
+
+.resonance-header h1 {
+  font-family: 'Space Grotesk', 'Inter', sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-on-dark);
+  margin-bottom: 0.75rem;
+}
+
+.resonance-header p {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--text-on-dark-muted);
+  max-width: 600px;
+  line-height: 1.55;
+  margin-bottom: 0.75rem;
+}
+
+.resonance-main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 1rem 1.25rem 5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  align-items: center;
+}
+
+.resonance-plate-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 600px;
+  aspect-ratio: 1 / 1;
+  background: #1b1c1e;
+  border: 8px solid var(--primary-text);
+  box-shadow:
+    0 0 0 2px var(--secondary-bg),
+    0 10px 34px rgba(0, 0, 0, 0.4),
+    inset 0 0 0 3px var(--soft-cream);
+}
+
+#res-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.resonance-start {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-family: 'Inter', sans-serif;
+  font-size: 1rem;
+  font-weight: 600;
+  padding: 0.85rem 1.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--secondary-bg);
+  background: var(--secondary-bg);
+  color: var(--primary-text);
+  cursor: pointer;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
+  transition: var(--transition);
+  z-index: 3;
+}
+
+.resonance-start:hover {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: white;
+}
+
+.is-running .resonance-start {
+  display: none;
+}
+
+.resonance-controls {
+  width: 100%;
+  max-width: 600px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  background: var(--secondary-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius);
+  padding: 1.5rem;
+  box-shadow: 0 4px 18px var(--shadow-light);
+}
+
+.resonance-controls .control-group h2 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--secondary-text);
+  margin-bottom: 0.75rem;
+}
+
+.resonance-sources {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+}
+
+.resonance-pill {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.9rem;
+  font-weight: 500;
+  min-height: var(--touch-target-min);
+  padding: 0.55rem 0.5rem;
+  background: var(--soft-cream);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  color: var(--primary-text);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.resonance-pill:hover {
+  border-color: var(--accent-color);
+}
+
+.resonance-pill.is-active {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: white;
+}
+
+.resonance-song-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.resonance-song-row.hide {
+  display: none;
+}
+
+.resonance-song-name {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.9rem;
+  color: var(--primary-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resonance-small-btn {
+  flex: none;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.4rem 1rem;
+  min-height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--primary-text);
+  background: transparent;
+  color: var(--primary-text);
+  cursor: pointer;
+}
+
+.resonance-readout {
+  margin-top: 0.85rem;
+  font-family: 'Share Tech Mono', 'Courier New', monospace;
+  font-size: 0.85rem;
+  color: var(--accent-color);
+  min-height: 1.4em;
+}
+
+.resonance-status {
+  margin-top: 0.5rem;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.875rem;
+  color: var(--secondary-text);
+}
+
+.resonance-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.resonance-controls .action-btn {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  min-height: var(--touch-target-min);
+  padding: 0.7rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--soft-cream);
+  color: var(--primary-text);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.resonance-controls .action-btn:hover {
+  border-color: var(--accent-color);
+}
+
+.resonance-controls .action-btn.is-recording {
+  background: #b3261e;
+  border-color: #b3261e;
+  color: white;
+}
+
+.resonance-controls .action-btn--primary {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: white;
+}
+
+.resonance-save-clip {
+  width: 100%;
+  margin-top: 0.6rem;
+}
+
+.resonance-controls .hide {
+  display: none;
+}
+
+.resonance-note {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--secondary-text);
+}
+
+@media (min-width: 960px) {
+  .resonance-main {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .resonance-controls {
+    max-width: 330px;
+  }
+}

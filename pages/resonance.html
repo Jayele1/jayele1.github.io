@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>Resonance - Joseph Ayele</title>
+    <link rel="shortcut icon" href="../img/favicon.ico" type="image/x-icon">
+    <link rel="icon" href="../img/favicon.ico" type="image/x-icon">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="description" content="Sand on a vibrating steel plate gathers into a new pattern for every pitch it hears: built-in tones, a song you pick, or your own voice">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/resonance.css?v=20261229a">
+    <link rel="stylesheet" href="../css/effects.css">
+</head>
+<body class="resonance-body">
+    <a href="../index.html" class="resonance-home-link"><strong>Joseph Ayele</strong></a>
+
+    <header class="resonance-header">
+        <h1>Resonance</h1>
+        <p>When a steel plate vibrates at one pitch, parts of it shake hard while a few lines stay perfectly still. Sand scattered on top bounces off the moving parts and settles on those still lines. Every note draws its own figure, and higher notes draw busier ones. These are called Chladni figures, after the physicist who first showed them in 1787.</p>
+        <p>Press start and the plate listens. It finds the strongest note in the sound moment to moment and shakes the sand toward that note's pattern. When the sound goes quiet, the sand stays where it fell.</p>
+    </header>
+
+    <main class="resonance-main">
+        <div class="resonance-plate-wrap">
+            <canvas id="res-canvas" aria-label="Sand on a vibrating steel plate"></canvas>
+            <button type="button" id="res-start" class="resonance-start">Start the sound</button>
+        </div>
+
+        <aside class="resonance-controls">
+            <div class="control-group">
+                <h2>Sound</h2>
+                <div class="resonance-sources">
+                    <button type="button" class="resonance-pill" data-source="tones">Tones</button>
+                    <button type="button" class="resonance-pill" data-source="song">Your song</button>
+                    <button type="button" class="resonance-pill" data-source="mic">Your voice</button>
+                </div>
+                <input type="file" id="res-file" accept="audio/*" class="visually-hidden" tabindex="-1">
+                <div id="res-song-row" class="resonance-song-row hide">
+                    <span id="res-song-name" class="resonance-song-name"></span>
+                    <button type="button" id="res-play" class="resonance-small-btn">Pause</button>
+                </div>
+                <p id="res-readout" class="resonance-readout" aria-live="off">Sand at rest</p>
+                <p id="res-status" class="resonance-status hide" role="status"></p>
+            </div>
+
+            <div class="control-group">
+                <h2>Keep it</h2>
+                <div class="resonance-actions">
+                    <button type="button" id="res-shot" class="action-btn">Screenshot</button>
+                    <button type="button" id="res-rec" class="action-btn">Record clip</button>
+                </div>
+                <button type="button" id="res-save-clip" class="action-btn action-btn--primary resonance-save-clip hide">Save clip</button>
+            </div>
+
+            <p class="resonance-note">Your song and your voice stay on your device. Nothing is uploaded or recorded unless you press Record clip, and the clip is saved only to your own device.</p>
+        </aside>
+    </main>
+
+    <audio id="res-audio" loop playsinline preload="auto"></audio>
+
+    <script src="../js/resonance.js?v=20261229a" type="module"></script>
+    <script src="../js/effects.js"></script>
+</body>
+</html>
