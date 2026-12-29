@@ -234,7 +234,7 @@ body {
 }
 
 .project-image--resonance {
-  background: url('../img/resonance-thumb.png') center / cover no-repeat;
+  background: url('../img/resonance-thumb.png?v=bw') center / cover no-repeat;
 }
 
 .project-image--perceiving {

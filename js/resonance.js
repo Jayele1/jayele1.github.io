@@ -1,6 +1,6 @@
 // Resonance: listens to sound, finds its strongest pitch, and shakes sand
 // on a steel plate into that pitch's pattern (a Chladni figure).
-import * as sim from './resonance-sim.js?v=20261229c';
+import * as sim from './resonance-sim.js?v=20261229d';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('res-canvas');
@@ -354,9 +354,10 @@ function screenshot() {
     c.height = S + band;
     const g = c.getContext('2d');
     g.drawImage(canvas, 0, 0);
-    g.fillStyle = '#efe2bd';
+    g.fillStyle = '#ffffff';
     g.fillRect(0, S, S, band);
-    g.fillStyle = '#1c1f10';
+    g.fillStyle = '#000000';
+    g.fillRect(0, S, S, Math.max(1, Math.round(S / 400)));
     g.textBaseline = 'middle';
     const fs = Math.round(band * 0.36);
     g.font = `${fs}px Georgia, 'Times New Roman', serif`;

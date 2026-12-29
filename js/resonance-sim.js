@@ -114,132 +114,50 @@ export function step(g, a, b, t, amp, rng, dt = 1) {
 }
 
 // ---------- Drawing ----------
+// Flat black and white: black grains on a plain white plate, like a print.
 
-function rgba(r, gr, b) {
-    return (255 << 24) | (b << 16) | (gr << 8) | r; // little-endian RGBA
-}
+const WHITE = 0xffffffff;
+const BLACK = 0xff000000;
 
-function clamp255(v) {
-    return v < 0 ? 0 : v > 255 ? 255 : v | 0;
-}
-
-// Brushed dark steel plate with a soft light, a vignette and a bevelled edge.
-export function renderPlate(S, seed = 99) {
-    const rng = makeRng(seed);
+export function renderPlate(S) {
     const out = new Uint32Array(S * S);
-    const rows = new Float32Array(S);
-    for (let y = 0; y < S; y++) rows[y] = rng() - 0.5;
-    // Long horizontal streaks: a few random knots per row, interpolated.
-    const knots = 9;
-    const streak = new Float32Array(S * (knots + 1));
-    for (let i = 0; i < streak.length; i++) streak[i] = rng() - 0.5;
-    const bevel = Math.max(2, Math.round(S / 220));
-    for (let y = 0; y < S; y++) {
-        const v = y / S;
-        const rowVal = (rows[y] * 0.6 + (rows[y > 0 ? y - 1 : y] + rows[y < S - 1 ? y + 1 : y]) * 0.2);
-        for (let x = 0; x < S; x++) {
-            const u = x / S;
-            const kx = u * knots;
-            const k0 = kx | 0;
-            const fr = kx - k0;
-            const sv = streak[y * (knots + 1) + k0] * (1 - fr) + streak[y * (knots + 1) + Math.min(k0 + 1, knots)] * fr;
-            let lum = 50 + rowVal * 9 + sv * 7 + (rng() - 0.5) * 5;
-            const dx = u - 0.32, dy = v - 0.26;
-            lum += 34 * Math.exp(-(dx * dx + dy * dy) / 0.11);
-            const cx = u - 0.5, cy = v - 0.5;
-            lum *= 1 - 0.55 * (cx * cx + cy * cy);
-            const edge = Math.min(x, y, S - 1 - x, S - 1 - y);
-            if (edge < bevel) {
-                const lit = (x < bevel || y < bevel) && x < S - bevel && y < S - bevel;
-                lum = lit ? lum + 38 * (1 - edge / bevel) : lum * (0.45 + 0.4 * edge / bevel);
-            }
-            out[y * S + x] = rgba(clamp255(lum * 0.97), clamp255(lum), clamp255(lum * 1.05));
-        }
-    }
+    out.fill(WHITE);
     return out;
 }
 
-// The bolt in the middle that holds the plate to the speaker.
+// The small black dot in the middle where the plate is held.
 export function makePost(S) {
-    const R = Math.max(5, S * 0.026);
-    const cx = S / 2, cy = S / 2;
-    const idx = [], col = [];
-    const r0 = Math.ceil(R + 2);
-    for (let y = Math.floor(cy - r0); y <= Math.ceil(cy + r0); y++) {
-        for (let x = Math.floor(cx - r0); x <= Math.ceil(cx + r0); x++) {
-            const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
-            const d = Math.sqrt(dx * dx + dy * dy);
-            if (d > R + 1.5) continue;
-            let lum, alpha = 1;
-            if (d > R) { lum = 12; alpha = 0.55 * (1 - (d - R) / 1.5); }
-            else {
-                const lightDir = (-dx - dy) / (d + 0.001) / Math.SQRT2;
-                const rim = d > R * 0.78 ? 30 * lightDir : 0;
-                const dome = 60 + 55 * Math.max(0, 1 - d / R) * Math.max(0, 0.6 + 0.4 * lightDir);
-                lum = dome + rim;
-                if (Math.abs(dx) < R * 0.55 && Math.abs(dy) < R * 0.09) lum *= 0.45; // screw slot
-            }
-            idx.push(y * S + x);
-            col.push([lum, alpha]);
+    const R = Math.max(3, S * 0.012);
+    const c = S / 2;
+    const idx = [];
+    for (let y = Math.floor(c - R); y <= Math.ceil(c + R); y++) {
+        for (let x = Math.floor(c - R); x <= Math.ceil(c + R); x++) {
+            const dx = x + 0.5 - c, dy = y + 0.5 - c;
+            if (dx * dx + dy * dy <= R * R) idx.push(y * S + x);
         }
     }
-    return { idx, col };
+    return { idx };
 }
 
-const SAND = [
-    [226, 205, 162], [210, 186, 140], [238, 222, 186],
-    [196, 170, 124], [232, 214, 174], [214, 196, 158],
-];
-
-// Draws the plate, then grain shadows, then grains, then the bolt.
 export function render(out, plate, post, g, S) {
     out.set(plate);
-    const px = Math.max(1, Math.round(S / 420));
-    const { x, y, energy, tone } = g;
-    // Shadows: darken the plate a little below-right of each grain.
+    const px = Math.max(1, Math.round(S / 300));
+    const { x, y } = g;
     for (let i = 0; i < g.count; i++) {
-        const lift = energy[i] > 0.004 ? 1 : 0;
-        const sx = ((x[i] * S) | 0) + px + lift;
-        const sy = ((y[i] * S) | 0) + px + lift;
-        for (let oy = 0; oy < px; oy++) {
-            const yy = sy + oy;
-            if (yy >= S) break;
-            for (let ox = 0; ox < px; ox++) {
-                const xx = sx + ox;
-                if (xx >= S) break;
-                const c = yy * S + xx;
-                const p = out[c];
-                out[c] = (255 << 24) | ((((p >> 16) & 255) * 0.55) << 16) | ((((p >> 8) & 255) * 0.55) << 8) | ((p & 255) * 0.55);
-            }
-        }
-    }
-    for (let i = 0; i < g.count; i++) {
-        const lift = energy[i] > 0.004 ? 1 : 0;
         const gx = (x[i] * S) | 0;
-        const gy = ((y[i] * S) | 0) - lift;
-        const c0 = SAND[tone[i]];
+        const gy = (y[i] * S) | 0;
         for (let oy = 0; oy < px; oy++) {
             const yy = gy + oy;
-            if (yy < 0 || yy >= S) continue;
+            if (yy >= S) break;
+            const row = yy * S;
             for (let ox = 0; ox < px; ox++) {
                 const xx = gx + ox;
                 if (xx >= S) break;
-                // A touch of shading inside the grain once grains are 2px+.
-                const shade = px > 1 ? (ox + oy === 0 ? 1.08 : (ox === px - 1 || oy === px - 1) ? 0.86 : 1) : 1;
-                out[yy * S + xx] = rgba(clamp255(c0[0] * shade), clamp255(c0[1] * shade), clamp255(c0[2] * shade));
+                out[row + xx] = BLACK;
             }
         }
     }
-    const { idx, col } = post;
-    for (let i = 0; i < idx.length; i++) {
-        const c = idx[i];
-        const [lum, a] = col[i];
-        const p = out[c];
-        const r = (p & 255) * (1 - a) + lum * 0.98 * a;
-        const gg = ((p >> 8) & 255) * (1 - a) + lum * a;
-        const b = ((p >> 16) & 255) * (1 - a) + lum * 1.04 * a;
-        out[c] = rgba(clamp255(r), clamp255(gg), clamp255(b));
-    }
+    for (let i = 0; i < post.idx.length; i++) out[post.idx[i]] = BLACK;
 }
 
 // Pitch (Hz) to a pattern: about 1.2 semitones per pattern from 70 Hz up.

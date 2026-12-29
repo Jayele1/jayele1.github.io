@@ -56,7 +56,7 @@
   width: 100%;
   max-width: 600px;
   aspect-ratio: 1 / 1;
-  background: #1b1c1e;
+  background: #ffffff;
   border: 8px solid var(--primary-text);
   box-shadow:
     0 0 0 2px var(--secondary-bg),
