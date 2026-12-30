@@ -1,6 +1,6 @@
 // Resonance: listens to sound, finds its strongest pitch, and shakes sand
 // on a steel plate into that pitch's pattern (a Chladni figure).
-import * as sim from './resonance-sim.js?v=20261230a';
+import * as sim from './resonance-sim.js?v=20261230b';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('res-canvas');
@@ -207,8 +207,8 @@ async function useMic() {
             audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
         });
     } catch (e) {
-        setStatus('The microphone is off. Allow it for this site in your browser’s settings, then tap Your voice again.');
         useTones();
+        setStatus('The microphone is off, so the tones are playing instead. Allow the microphone for this site in your browser’s settings, then tap Your voice again.');
         return;
     }
     // Wire the mic in first. On iPhone, turning the mic on can pause the
