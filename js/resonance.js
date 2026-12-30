@@ -1,6 +1,6 @@
 // Resonance: listens to sound, finds its strongest pitch, and shakes sand
 // on a steel plate into that pitch's pattern (a Chladni figure).
-import * as sim from './resonance-sim.js?v=20261229d';
+import * as sim from './resonance-sim.js?v=20261230a';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('res-canvas');
@@ -70,7 +70,8 @@ function setMode(i) {
 let ac = null, analyser, bus, monitor, recDest, freqData, timeData, binHz;
 let source = null;
 let songNode = null, songUrl = null;
-let micStream = null, micNode = null;
+let micStream = null, micNode = null, micBoost = null;
+let micFloor = 1, micPeak = 0;
 let toneTimer = null, toneBus = null, toneNext = 0, toneStep = 7;
 
 function initAudio() {
@@ -150,6 +151,7 @@ function stopTones() {
 
 function stopMic() {
     if (micNode) { micNode.disconnect(); micNode = null; }
+    if (micBoost) { micBoost.disconnect(); micBoost = null; }
     if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
 }
 
@@ -209,11 +211,16 @@ async function useMic() {
         useTones();
         return;
     }
-    await ac.resume();
+    // Wire the mic in first. On iPhone, turning the mic on can pause the
+    // audio engine, and waiting for it to restart could hang forever.
     micNode = ac.createMediaStreamSource(micStream);
-    micNode.connect(bus);
+    micBoost = ac.createGain();
+    micBoost.gain.value = 4; // phone mics come in quiet with auto-gain off
+    micNode.connect(micBoost).connect(bus);
     monitor.gain.value = 0; // never play the mic back through the speakers
+    micFloor = 1; micPeak = 0;
     markSource('mic');
+    ac.resume().catch(() => {});
     setStatus('Listening. Hum, sing or talk, and hold a note to let the sand settle.');
 }
 
@@ -233,8 +240,19 @@ function listen(now) {
     for (let i = 0; i < timeData.length; i++) sum += timeData[i] * timeData[i];
     const rms = Math.sqrt(sum / timeData.length);
     level = level * 0.8 + rms * 0.2;
-    const gate = source === 'mic' ? 0.006 : 0.004;
-    const target = Math.min(1, Math.pow(Math.max(0, level - gate) * 7, 0.7));
+    let gate = 0.004;
+    let target;
+    if (source === 'mic') {
+        // Track the room's quiet level and the loudest recent sound, and
+        // scale between them, so a hum or normal talking still shakes it.
+        micFloor = level < micFloor ? level : micFloor + (level - micFloor) * 0.002;
+        micPeak = Math.max(level, micPeak * 0.997);
+        gate = Math.max(0.0006, micFloor * 1.8);
+        const span = Math.max(0.004, micPeak - gate);
+        target = Math.min(1, Math.pow(Math.max(0, level - gate) / span, 0.8));
+    } else {
+        target = Math.min(1, Math.pow(Math.max(0, level - gate) * 7, 0.7));
+    }
     amp += (target - amp) * (target > amp ? 0.35 : 0.08);
 
     analyser.getFloatFrequencyData(freqData);
@@ -245,7 +263,7 @@ function listen(now) {
         const w = freqData[k] + 3 * Math.log2((k * binHz) / 100);
         if (w > best) { best = w; bestK = k; }
     }
-    if (bestK < 0 || freqData[bestK] < -72 || level < gate) return;
+    if (bestK < 0 || freqData[bestK] < (source === 'mic' ? -95 : -72) || level < gate) return;
     const a = freqData[bestK - 1], b = freqData[bestK], c = freqData[bestK + 1];
     const denom = a - 2 * b + c;
     const p = denom ? 0.5 * (a - c) / denom : 0;
@@ -292,12 +310,22 @@ function frame(now) {
     requestAnimationFrame(frame);
 }
 
+let pausedSince = 0;
 function updateReadout() {
     const m = sim.MODES[modeIndex];
     if (!ac) { readout.textContent = 'Sand at rest'; return; }
+    const now = performance.now();
+    if (ac.state !== 'running' && source && !document.hidden) {
+        if (!pausedSince) pausedSince = now;
+        if (now - pausedSince > 800) setStatus('The sound is paused. Tap anywhere on the page to wake it.');
+    } else if (pausedSince) {
+        pausedSince = 0;
+        setStatus(source === 'mic' ? 'Listening. Hum, sing or talk, and hold a note to let the sand settle.' : '');
+    }
     const quiet = amp < 0.03;
     const note = heardHz ? `${sim.noteName(heardHz)} · ${Math.round(heardHz)} Hz` : 'Listening';
     readout.textContent = `${quiet ? 'Quiet, sand resting' : note} · pattern ${m.n}·${m.m}`;
+    if (source === 'mic' && quiet) readout.textContent = `Listening ${'▮'.repeat(Math.min(8, Math.round(level / Math.max(micPeak, 0.001) * 8)))} · pattern ${m.n}·${m.m}`;
     if (debug) readout.textContent += ` · lvl ${level.toFixed(3)} amp ${amp.toFixed(2)} · ${S}px ${grains.count} grains · ${fps.toFixed(0)} fps · ${ac.state}`;
 }
 
@@ -478,6 +506,11 @@ if (canRecord) {
 } else {
     recBtn.classList.add('hide');
 }
+
+function wake() {
+    if (ac && ac.state !== 'running' && !document.hidden) ac.resume().catch(() => {});
+}
+['touchend', 'click'].forEach((ev) => document.addEventListener(ev, wake, true));
 
 document.addEventListener('visibilitychange', () => {
     if (!ac) return;
